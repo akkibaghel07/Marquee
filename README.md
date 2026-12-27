@@ -2,9 +2,7 @@
 
 Movie discovery and film logging in a single HTML file, with an editorial cinema-magazine look. No framework, no build step, no sign-up.
 
-[![Watch the 20-second demo](docs/demo.jpg)](docs/demo.mp4)
-
-**[Watch the 20-second demo](docs/demo.mp4)**
+![Marquee demo](docs/demo.gif)
 
 ![Releases view (sample data)](docs/releases.png)
 
