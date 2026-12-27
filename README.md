@@ -4,7 +4,7 @@ Movie discovery and film logging in a single HTML file, with an editorial cinema
 
 ![Marquee demo](docs/demo.gif)
 
-![Releases view (sample data)](docs/releases.png)
+
 
 ## Features
 
