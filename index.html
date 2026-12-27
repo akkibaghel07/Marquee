@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e0d0c">
+<title>Marquee — Film discovery &amp; screening journal</title>
+<meta name="description" content="Discover new releases and keep a private film log.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230e0d0c'/%3E%3Ctext x='16' y='23' font-size='21' font-family='Georgia' font-style='italic' text-anchor='middle' fill='%23e8b954'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<script>
+  // Theme tokens (guarded so the app still runs if the CDN is unreachable)
+  if (window.tailwind) tailwind.config = { theme: { extend: {
+    colors: { ink: '#0e0d0c', panel: '#171513', cream: '#f3ebdd', muted: '#a89e8f', gold: '#e8b954', crimson: '#c8433b' },
+    fontFamily: { display: ['"Instrument Serif"', 'Georgia', 'serif'], sans: ['Inter', 'system-ui', 'sans-serif'] }
+  } } };
+</script>
+<style>
+  :root { color-scheme: dark; }
+  body { background: radial-gradient(1000px 500px at 80% -10%, rgba(232,185,84,.10), transparent 60%),
+                     radial-gradient(800px 500px at -10% 10%, rgba(200,67,59,.09), transparent 60%), #0e0d0c;
+         color: #f3ebdd; font-family: Inter, system-ui, sans-serif; min-height: 100vh; }
+  [hidden] { display: none !important; }
+  .glass { background: rgba(255,248,235,.035); border: 1px solid rgba(243,235,221,.11); backdrop-filter: blur(12px); }
+  .rule { border-color: rgba(243,235,221,.13); }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:.45rem; border:1px solid rgba(243,235,221,.16);
+         border-radius:999px; padding:.5rem .95rem; font-size:.8rem; font-weight:500; transition:.18s; cursor:pointer; }
+  .btn:hover { border-color:#e8b954; color:#e8b954; }
+  .btn-gold, .btn-gold:hover { background:#e8b954; border-color:#e8b954; color:#0e0d0c; }
+  .btn.on { background:rgba(232,185,84,.15); border-color:#e8b954; color:#e8b954; }
+  .field { width:100%; background:rgba(0,0,0,.3); border:1px solid rgba(243,235,221,.15); border-radius:.6rem; padding:.6rem .8rem; font-size:.875rem; color:#f3ebdd; }
+  .field:focus { border-color:#e8b954; outline:none; }
+  :focus-visible { outline:2px solid #e8b954; outline-offset:2px; }
+  .scroller { scrollbar-width:none; } .scroller::-webkit-scrollbar { display:none; }
+  .kicker { font-size:.65rem; letter-spacing:.24em; text-transform:uppercase; color:#e8b954; font-weight:600; }
+  .clamp2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  svg.lucide { width:1rem; height:1rem; flex:none; }
+  /* Half-star rating control */
+  #logList .w-16 div > * { display:none; }  /* text-only posters: colour block at thumbnail size */
+  .star { position:relative; display:inline-block; font-size:2.1rem; line-height:1; color:rgba(243,235,221,.18); }
+  .star .fill { position:absolute; inset:0 auto 0 0; overflow:hidden; color:#e8b954; pointer-events:none; }
+  .star button { position:absolute; top:0; bottom:0; width:50%; cursor:pointer; }
+  #drawer { transition: transform .35s cubic-bezier(.2,.8,.2,1), visibility .35s; }
+  #drawer.closed { transform:translateX(100%); visibility:hidden; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; scroll-behavior:auto !important; } }
+</style>
+</head>
+<body class="antialiased">
+
+<!-- ================= NAVBAR ================= -->
+<header class="sticky top-0 z-30 border-b rule" style="background:rgba(14,13,12,.86);backdrop-filter:blur(14px)">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center gap-3">
+    <button id="home" class="font-display text-3xl leading-none">Marquee<span class="text-gold">.</span></button>
+    <nav id="tabs" class="order-3 md:order-none w-full md:w-auto flex gap-1.5 md:ml-4 overflow-x-auto scroller p-0.5">
+      <button class="btn" data-tab="releases">Releases</button>
+      <button class="btn" data-tab="watchlist">Watchlist</button>
+      <button class="btn" data-tab="log">My Log / Stats</button>
+    </nav>
+    <button id="openSettings" class="btn ml-auto md:order-last" aria-label="Settings"><i data-lucide="settings"></i><span>Settings</span></button>
+    <label class="order-4 md:order-none w-full md:w-72 md:ml-auto relative">
+      <span class="sr-only">Search all movies</span>
+      <input id="search" type="search" class="field" style="border-radius:999px" placeholder="Search any movie ever released…" autocomplete="off">
+    </label>
+  </div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 sm:px-6 pb-16">
+  <div id="banner" class="glass rounded-xl px-4 py-3 mt-4 text-sm text-muted" role="status" hidden></div>
+
+  <!-- ========== RELEASES ========== -->
+  <section id="view-releases">
+    <div id="spotlightWrap" class="pt-8">
+      <div class="flex items-end justify-between gap-4 border-b rule pb-3">
+        <div><p class="kicker">The front page</p><h1 class="font-display text-4xl sm:text-5xl">Upcoming <em>&amp;</em> This Month</h1></div>
+        <div class="flex gap-2">
+          <button class="btn" data-scroll="-1" aria-label="Previous"><i data-lucide="arrow-left"></i></button>
+          <button class="btn" data-scroll="1" aria-label="Next"><i data-lucide="arrow-right"></i></button>
+        </div>
+      </div>
+      <div id="spotlight" class="scroller flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth mt-5"></div>
+    </div>
+
+    <div class="mt-10">
+      <div id="filters">
+        <div class="flex items-center justify-between gap-3">
+          <p class="kicker">Browse by release</p>
+          <select id="year" class="field" style="width:auto;border-radius:999px" aria-label="Release year"></select>
+        </div>
+        <div id="months" class="scroller flex gap-1.5 overflow-x-auto py-3 px-0.5"></div>
+      </div>
+      <h2 id="gridTitle" class="font-display text-3xl border-b rule pb-3 pt-3"></h2>
+      <div id="grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mt-5"></div>
+      <div class="text-center mt-8"><button id="more" class="btn" hidden>Load more films</button></div>
+    </div>
+  </section>
+
+  <!-- ========== WATCHLIST ========== -->
+  <section id="view-watchlist" class="pt-8" hidden>
+    <p class="kicker">Saved for later</p>
+    <h1 class="font-display text-5xl border-b rule pb-3">The Watchlist</h1>
+    <div id="watchGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mt-6"></div>
+  </section>
+
+  <!-- ========== LOG & STATS ========== -->
+  <section id="view-log" class="pt-8" hidden>
+    <div class="flex flex-wrap items-end justify-between gap-4 border-b rule pb-3">
+      <div><p class="kicker">Your screening journal</p><h1 class="font-display text-5xl">My Log</h1></div>
+      <div class="flex gap-2">
+        <button id="export" class="btn"><i data-lucide="download"></i>Export JSON</button>
+        <button id="import" class="btn"><i data-lucide="upload"></i>Import JSON</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
+      </div>
+    </div>
+    <div id="stats" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-6"></div>
+    <div id="logFilters" class="flex gap-2 mt-6">
+      <button class="btn on" data-filter="watched">Watched</button>
+      <button class="btn" data-filter="liked">Liked</button>
+      <button class="btn" data-filter="all">Everything</button>
+    </div>
+    <div id="logList" class="mt-4 divide-y divide-white/10"></div>
+  </section>
+</main>
+
+<!-- ================= FOOTER ================= -->
+<footer class="border-t rule">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row gap-4 sm:items-center text-xs text-muted">
+    <a href="https://www.themoviedb.org/" target="_blank" rel="noopener" class="self-start rounded-md px-2.5 py-1 font-bold tracking-widest" style="background:#0d253f;color:#01b4e4">TMDB</a>
+    <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+    <p class="sm:ml-auto">Optional ratings via <a class="underline" href="https://www.omdbapi.com/" target="_blank" rel="noopener">OMDb</a>. Your log stays in this browser.</p>
+  </div>
+</footer>
+
+<!-- ================= DETAIL DRAWER ================= -->
+<div id="shade" class="fixed inset-0 z-40 bg-black/70" hidden></div>
+<aside id="drawer" class="closed fixed inset-y-0 right-0 z-50 w-full sm:w-[560px] bg-panel border-l rule overflow-y-auto" role="dialog" aria-modal="true" aria-label="Movie details">
+  <button id="closeDrawer" class="btn sticky top-3 float-right mr-3 z-10 bg-ink" style="background:#0e0d0c" aria-label="Close"><i data-lucide="x"></i>Close</button>
+  <div id="drawerBody"></div>
+</aside>
+
+<!-- ================= SETTINGS MODAL ================= -->
+<dialog id="settings" class="rounded-2xl p-0 w-[min(94vw,500px)] bg-panel text-cream border rule backdrop:bg-black/75">
+  <form method="dialog" class="p-6 space-y-4">
+    <div><p class="kicker">Bring your own key</p><h2 class="font-display text-4xl">Settings</h2></div>
+    <div id="keyRows" class="space-y-4">
+    <label class="block text-sm">TMDB API Key (v3 auth)
+      <input id="tmdbKey" type="password" class="field mt-1" autocomplete="off" spellcheck="false">
+      <span class="block text-xs text-muted mt-1">Free at <a class="underline" target="_blank" rel="noopener" href="https://www.themoviedb.org/settings/api">themoviedb.org/settings/api</a></span>
+    </label>
+    <label class="block text-sm">OMDb API Key (optional)
+      <input id="omdbKey" type="password" class="field mt-1" autocomplete="off" spellcheck="false">
+      <span class="block text-xs text-muted mt-1">Free 1,000/day at <a class="underline" target="_blank" rel="noopener" href="https://www.omdbapi.com/apikey.aspx">omdbapi.com</a>. Adds IMDb, Rotten Tomatoes and Metacritic.</span>
+    </label>
+    <label class="flex items-center gap-2 text-xs text-muted"><input id="showKeys" type="checkbox"> Show keys</label>
+    </div>
+    <div id="testResult" class="text-sm space-y-1" role="status"></div>
+    <p id="keyNote" class="text-xs text-muted">Keys are saved only in this browser's localStorage and are never included in exports.</p>
+    <div class="flex flex-wrap gap-2 justify-end">
+      <button type="button" id="clearKeys" class="btn mr-auto">Remove keys</button>
+      <button type="button" id="test" class="btn">Test Connection</button>
+      <button value="cancel" class="btn">Cancel</button>
+      <button type="button" id="saveKeys" class="btn btn-gold">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] rounded-full px-4 py-2 text-sm font-medium" style="background:#e8b954;color:#0e0d0c" role="status" hidden></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   1. CONSTANTS & STATE
+   ===================================================================== */
+const TMDB = 'https://api.themoviedb.org/3';
+const IMG = 'https://image.tmdb.org/t/p/';
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const GENRES = {28:'Action',12:'Adventure',16:'Animation',35:'Comedy',80:'Crime',99:'Documentary',18:'Drama',10751:'Family',14:'Fantasy',36:'History',27:'Horror',10402:'Music',9648:'Mystery',10749:'Romance',878:'Science Fiction',10770:'TV Movie',53:'Thriller',10752:'War',37:'Western'};
+const KEYS = { log:'marquee.log.v1', tmdb:'marquee.tmdbKey', omdb:'marquee.omdbKey' };
+const now = new Date();
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const store = {
+  get(k){ try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set(k,v){ try { v ? localStorage.setItem(k,v) : localStorage.removeItem(k); return true; } catch { return false; } }
+};
+const state = {
+  tab:'releases', month:now.getMonth(), year:now.getFullYear(), query:'', page:1, totalPages:1,
+  movies:[], logFilter:'watched', open:null, gridReq:0, spotReq:0, drawerReq:0,
+  tmdb:store.get(KEYS.tmdb), omdb:store.get(KEYS.omdb), shared:false
+};
+const movieCache = new Map();      // id -> normalised movie
+let log = {};                      // id -> log entry (loaded at start-up)
+
+/* =====================================================================
+   2. SAMPLE DATA (demo mode)
+   Release dates are US theatrical and may change. No ratings are
+   included, so nothing here is invented. Posters are drawn with CSS.
+   [title, date, genres, director, cast, synopsis]
+   ===================================================================== */
+const DEMO = [
+ ['Greenland 2: Migration','2026-01-09','Action,Thriller','Ric Roman Waugh','Gerard Butler,Morena Baccarin,Roman Griffin Davis','The Garrity family leaves the safety of their bunker to cross a shattered Europe in search of a new home.'],
+ ['28 Years Later: The Bone Temple','2026-01-16','Horror,Thriller','Nia DaCosta','Ralph Fiennes,Jack O\'Connell,Alfie Williams','In a ravaged Britain, survivors discover that other people can be more frightening than the infected.'],
+ ['Send Help','2026-01-30','Thriller,Comedy','Sam Raimi','Rachel McAdams,Dylan O\'Brien','An overlooked employee and her boss are stranded together after a plane crash, and the balance of power flips.'],
+ ['Wuthering Heights','2026-02-13','Drama,Romance','Emerald Fennell','Margot Robbie,Jacob Elordi,Hong Chau','A new take on the obsessive, destructive love between Catherine and Heathcliff.'],
+ ['Scream 7','2026-02-27','Horror,Mystery','Kevin Williamson','Neve Campbell,Courteney Cox,Isabel May','A new Ghostface arrives in Sidney Prescott\'s town and targets her family.'],
+ ['Hoppers','2026-03-06','Animation,Family,Comedy','Daniel Chong','Piper Curda,Bobby Moynihan,Jon Hamm','A young animal lover transfers her mind into a robotic beaver to understand the wild from the inside.'],
+ ['Project Hail Mary','2026-03-20','Science Fiction,Adventure','Phil Lord & Christopher Miller','Ryan Gosling,Sandra Hüller','A science teacher wakes alone on a spacecraft and slowly recalls that saving the Sun is his job.'],
+ ['The Super Mario Galaxy Movie','2026-04-01','Animation,Family,Adventure','Aaron Horvath & Michael Jelenic','Chris Pratt,Anya Taylor-Joy,Jack Black','Mario and friends head into space for a cosmic new adventure.'],
+ ['Michael','2026-04-24','Drama,Music','Antoine Fuqua','Jaafar Jackson,Colman Domingo,Nia Long','A biographical drama following Michael Jackson\'s rise to global stardom.'],
+ ['The Devil Wears Prada 2','2026-05-01','Comedy,Drama','David Frankel','Meryl Streep,Anne Hathaway,Emily Blunt','The world of Runway magazine faces a changing media business.'],
+ ['The Mandalorian and Grogu','2026-05-22','Science Fiction,Adventure','Jon Favreau','Pedro Pascal,Sigourney Weaver,Jeremy Allen White','The bounty hunter and his young ward take on a new mission for the New Republic.'],
+ ['Disclosure Day','2026-06-12','Science Fiction,Thriller','Steven Spielberg','Emily Blunt,Josh O\'Connor,Colin Firth','The world confronts proof that humanity is not alone.'],
+ ['Toy Story 5','2026-06-19','Animation,Family,Comedy','Andrew Stanton','Tom Hanks,Tim Allen,Joan Cusack','Woody, Buzz and Jessie face a new rival for a child\'s attention: technology.'],
+ ['Supergirl','2026-06-26','Action,Adventure','Craig Gillespie','Milly Alcock,Matthias Schoenaerts,Eve Ridley','Kara Zor-El is drawn into an interstellar quest for justice.'],
+ ['The Odyssey','2026-07-17','Adventure,Drama,Fantasy','Christopher Nolan','Matt Damon,Tom Holland,Anne Hathaway','Odysseus makes his long, perilous way home after the Trojan War.'],
+ ['Spider-Man: Brand New Day','2026-07-31','Action,Adventure','Destin Daniel Cretton','Tom Holland,Zendaya,Jon Bernthal','Peter Parker begins again in a city that no longer remembers him.'],
+ ['Coyote vs. Acme','2026-08-28','Comedy,Family,Animation','Dave Green','Will Forte,John Cena,Lana Condor','Wile E. Coyote takes the Acme Corporation to court over its faulty gadgets.'],
+ ['Practical Magic 2','2026-09-11','Fantasy,Comedy,Romance','Susanne Bier','Sandra Bullock,Nicole Kidman','The Owens sisters return to face their family curse.'],
+ ['Resident Evil','2026-09-18','Horror,Action','Zach Cregger','Austin Abrams,Paul Walter Hauser','An ordinary courier is caught in a night of spreading catastrophe.'],
+ ['Digger','2026-10-02','Comedy,Drama','Alejandro G. Iñárritu','Tom Cruise,Sandra Hüller,Jesse Plemons','A powerful man races to prove he can save the world from a disaster he set in motion.'],
+ ['Street Fighter','2026-10-16','Action','Kitao Sakurai','Andrew Koji,Noah Centineo,Callina Liang','World-class fighters collide in a tournament hiding a conspiracy.'],
+ ['The Cat in the Hat','2026-11-06','Animation,Family','Alessandro Carloni & Erica Rivinoja','Bill Hader,Quinta Brunson','The mischievous Cat drops in to cheer up two children.'],
+ ['The Hunger Games: Sunrise on the Reaping','2026-11-20','Science Fiction,Adventure,Drama','Francis Lawrence','Joseph Zada,Whitney Peak,Ralph Fiennes','A young Haymitch Abernathy is drawn into the fiftieth Hunger Games.'],
+ ['Focker In-Law','2026-11-25','Comedy','John Hamburg','Ben Stiller,Robert De Niro,Ariana Grande','The family gains a new and very confident future in-law.'],
+ ['Violent Night 2','2026-12-04','Action,Comedy','Tommy Wirkola','David Harbour,Kristen Bell','Santa returns for another bruising Christmas.'],
+ ['Avengers: Doomsday','2026-12-18','Action,Adventure,Science Fiction','Anthony & Joe Russo','Robert Downey Jr.,Chris Hemsworth,Pedro Pascal','Heroes from across worlds unite against Doctor Doom.'],
+ ['Dune: Part Three','2026-12-18','Science Fiction,Adventure,Drama','Denis Villeneuve','Timothée Chalamet,Zendaya,Florence Pugh','Emperor Paul Atreides confronts the cost of the holy war fought in his name.'],
+ ['The Angry Birds Movie 3','2026-12-23','Animation,Family,Comedy','John Rice','Jason Sudeikis,Josh Gad,Emma Myers','The flock takes flight for a new adventure.'],
+ ['Werwulf','2026-12-25','Horror','Robert Eggers','Aaron Taylor-Johnson,Lily-Rose Depp,Willem Dafoe','Something is stalking a fog-bound village in thirteenth-century England.']
+].map((r,i) => ({ id:'demo-'+i, title:r[0], date:r[1], genres:r[2].split(','), director:r[3],
+  cast:r[4].split(',').map(name => ({name, role:''})), overview:r[5], poster:'', backdrop:'', vote:0, votes:0, runtime:0, demo:true }));
+DEMO.forEach(m => movieCache.set(m.id, m));
+
+/* =====================================================================
+   3. HELPERS
+   ===================================================================== */
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icons = () => window.lucide && lucide.createIcons();
+const pad = n => String(n).padStart(2,'0');
+const today = () => `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+function niceDate(d){
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return 'Date TBA';
+  const [y,m,day] = d.split('-').map(Number);
+  return new Date(y,m-1,day).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+}
+let toastTimer;
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.hidden=true,2600); }
+function banner(msg){ const b=$('#banner'); b.textContent=msg; b.hidden=!msg; }
+
+/* Image paths must look like TMDB paths (protects against bad imports) */
+const safePath = p => /^\/[\w-]+\.(jpg|jpeg|png|webp)$/i.test(p || '') ? p : '';
+
+function normalise(r){
+  const m = { id:String(r.id), title:r.title || r.original_title || 'Untitled', date:r.release_date || '',
+    overview:r.overview || '', poster:safePath(r.poster_path), backdrop:safePath(r.backdrop_path),
+    vote:r.vote_average || 0, votes:r.vote_count || 0, runtime:r.runtime || 0,
+    genres: r.genres ? r.genres.map(g=>g.name) : (r.genre_ids || []).map(i=>GENRES[i]).filter(Boolean) };
+  movieCache.set(m.id, m);
+  adoptDemoEntry(m);
+  return m;
+}
+/* Move a log entry made in demo mode onto the real TMDB id */
+function adoptDemoEntry(m){
+  const old = Object.keys(log).find(k => k.startsWith('demo-') && log[k].movie.title === m.title && log[k].movie.date.slice(0,4) === m.date.slice(0,4));
+  if (!old || log[m.id]) return;
+  log[m.id] = { ...log[old], movie:snapshot(m) };
+  delete log[old];
+  saveLog();
+}
+
+/* =====================================================================
+   4. API
+   ===================================================================== */
+async function tmdb(path, params={}, key=state.tmdb){
+  const url = new URL(TMDB + path);
+  Object.entries({ ...params, api_key:key }).forEach(([k,v]) => url.searchParams.set(k,v));
+  let res;
+  try { res = key === 'shared' ? await proxy({ ...params, service:'tmdb', path }) : await fetch(url, { signal:AbortSignal.timeout(12000) }); }
+  catch { throw new Error('Could not reach TMDB. Check your internet connection. Some ISPs, VPNs or ad blockers block api.themoviedb.org, so try another network or DNS (1.1.1.1 or 8.8.8.8).'); }
+  if (res.status === 401) throw new Error('TMDB rejected this key. Paste the short "API Key (v3 auth)", not the long Read Access Token.');
+  if (res.status === 429) throw new Error('TMDB is rate limiting requests. Wait a moment and try again.');
+  if (!res.ok) throw new Error(`TMDB returned an error (HTTP ${res.status}).`);
+  return res.json();
+}
+async function omdb(imdbId, key=state.omdb){
+  const url = new URL('https://www.omdbapi.com/');
+  url.searchParams.set('apikey',key); url.searchParams.set('i',imdbId);
+  let res, data;
+  try { res = key === 'shared' ? await proxy({ service:'omdb', i:imdbId }) : await fetch(url, { signal:AbortSignal.timeout(12000) }); data = await res.json(); }
+  catch { throw new Error('Could not reach OMDb. It may be blocked or temporarily down.'); }
+  if (data.error) throw new Error(data.error);
+  if (data.Response === 'False') throw new Error('OMDb: ' + (data.Error || 'request failed'));
+  return data;
+}
+
+/* Shared mode: the site owner's keys live on the server (api/proxy.js) */
+function proxy(params){
+  return fetch('/api/proxy?' + new URLSearchParams(params), { signal:AbortSignal.timeout(12000) });
+}
+/* Switches to shared mode when the server function exists */
+async function connectShared(){
+  try {
+    const res = await proxy({ service:'status' });
+    if (res.status === 404) return;
+    const data = await res.json();
+    state.shared = true;
+    $('#openSettings').hidden = true;     // visitors never need keys
+    state.tmdb = res.ok ? 'shared' : '';
+    state.omdb = res.ok && data.omdb ? 'shared' : '';
+  } catch {}                              // no server: visitors can use their own keys
+}
+
+/* =====================================================================
+   5. LOG STORAGE
+   ===================================================================== */
+function snapshot(m){ return { id:m.id, title:m.title, date:m.date, poster:m.poster, genres:m.genres }; }
+function cleanEntry(id, e){
+  if (!e || typeof e !== 'object' || !e.movie || typeof e.movie.title !== 'string' || !/^(demo-)?\d+$/.test(id)) return null;
+  const rating = Number(e.rating);
+  return {
+    movie:{ id, title:e.movie.title.slice(0,300), date:/^\d{4}-\d{2}-\d{2}$/.test(e.movie.date)?e.movie.date:'',
+      poster:safePath(e.movie.poster), genres:Array.isArray(e.movie.genres)?e.movie.genres.filter(g=>typeof g==='string').slice(0,10):[] },
+    watched:!!e.watched, watchlist:!!e.watchlist, liked:!!e.liked,
+    rating: rating>=0.5 && rating<=5 ? Math.round(rating*2)/2 : 0,
+    watchedDate:/^\d{4}-\d{2}-\d{2}$/.test(e.watchedDate)?e.watchedDate:'',
+    note:typeof e.note==='string'?e.note.slice(0,5000):'',
+    updated:Number(e.updated)||Date.now()
+  };
+}
+function cleanLog(raw){
+  const out = {};
+  if (raw && typeof raw === 'object') for (const [id,e] of Object.entries(raw)) { const c=cleanEntry(id,e); if (c) out[id]=c; }
+  return out;
+}
+function loadLog(){
+  const raw = store.get(KEYS.log);
+  try { return cleanLog(JSON.parse(raw || '{}')); }
+  catch { store.set(KEYS.log + '.corrupt', raw); return {}; }   // keep unreadable data for recovery
+}
+function saveLog(){
+  if (!store.set(KEYS.log, JSON.stringify(log))) toast('Browser storage is unavailable. Export a backup now.');
+}
+function updateEntry(id, changes){
+  const m = movieCache.get(id) || log[id]?.movie;
+  if (!m) return;
+  const e = log[id] || { movie:snapshot(m), watched:false, watchlist:false, liked:false, rating:0, watchedDate:'', note:'' };
+  Object.assign(e, changes, { movie:snapshot(m), updated:Date.now() });
+  if (e.watched || e.watchlist || e.liked || e.rating || e.note || e.watchedDate) log[id] = e; else delete log[id];
+  saveLog();
+  renderCards();
+}
+
+/* =====================================================================
+   6. CARDS & GRIDS
+   ===================================================================== */
+const HUES = [8,32,48,180,215,285,340];
+function posterHTML(m, cls=''){
+  if (m.poster) return `<img src="${IMG}w500${m.poster}" alt="${esc(m.title)} poster" loading="lazy" class="w-full h-full object-cover ${cls}">`;
+  const hue = HUES[[...m.title].reduce((a,c)=>a+c.charCodeAt(0),0) % HUES.length];
+  return `<div class="w-full h-full flex flex-col justify-between p-3 ${cls}" style="background:linear-gradient(160deg,hsl(${hue} 38% 23%),#14110f 80%)">
+    <span class="kicker">Marquee presents</span>
+    <span class="font-display italic leading-none text-2xl">${esc(m.title)}</span>
+    <span class="text-xs text-muted border-t rule pt-2">${esc(m.date.slice(0,4))}</span></div>`;
+}
+function cardHTML(m){
+  const e = log[m.id] || {};
+  return `<button class="group text-left min-w-0" data-movie="${esc(m.id)}">
+    <div class="relative aspect-[2/3] rounded-xl overflow-hidden border rule">
+      ${posterHTML(m,'transition duration-300 group-hover:scale-105')}
+      <div class="absolute top-2 right-2 flex gap-1 text-xs font-semibold">
+        ${e.watched?'<span class="glass rounded-full px-2 py-1 bg-black/60 text-gold">✓ Seen</span>':''}
+        ${e.watchlist?'<span class="rounded-full px-2 py-1 bg-black/70" title="On watchlist">＋</span>':''}
+        ${e.liked?'<span class="rounded-full px-2 py-1 bg-black/70 text-crimson" title="Liked">♥</span>':''}
+      </div>
+    </div>
+    <h3 class="font-display text-xl leading-tight mt-2 clamp2 group-hover:text-gold">${esc(m.title)}</h3>
+    <p class="text-xs text-muted">${niceDate(m.date)}${m.vote?` · <span class="text-gold">★ ${m.vote.toFixed(1)}</span>`:''}${e.rating?` · You ${e.rating}/5`:''}</p>
+  </button>`;
+}
+function emptyHTML(title, text){
+  return `<div class="col-span-full glass rounded-2xl p-10 text-center"><p class="font-display text-3xl">${esc(title)}</p><p class="text-sm text-muted mt-2">${esc(text)}</p></div>`;
+}
+function spotlightHTML(list){
+  return list.map((m,i) => `
+    <button data-movie="${esc(m.id)}" class="snap-start shrink-0 w-[85%] sm:w-[58%] lg:w-[46%] h-72 sm:h-80 relative overflow-hidden rounded-2xl border rule text-left">
+      ${m.backdrop ? `<img src="${IMG}w1280${m.backdrop}" alt="" class="absolute inset-0 w-full h-full object-cover">`
+        : `<div class="absolute inset-0" style="background:radial-gradient(circle at 85% 15%,hsl(${HUES[i%HUES.length]} 50% 32%),#15120f 70%)"></div>`}
+      <div class="absolute inset-0" style="background:linear-gradient(to top,#0e0d0c 8%,rgba(14,13,12,.45) 60%,transparent)"></div>
+      <span class="absolute top-3 right-4 font-display italic text-6xl text-white/25">${pad(i+1)}</span>
+      <div class="absolute bottom-0 p-5">
+        <p class="kicker">${m.date > today() ? 'Coming ' : 'In release · '}${niceDate(m.date)}</p>
+        <h3 class="font-display text-3xl sm:text-4xl leading-none mt-1">${esc(m.title)}</h3>
+        <p class="text-sm text-muted clamp2 mt-2">${esc(m.overview)}</p>
+      </div>
+    </button>`).join('');
+}
+
+/* Upcoming & This Month: 1st of the current month to roughly 75 days ahead */
+async function loadSpotlight(){
+  const req = ++state.spotReq;
+  const from = `${now.getFullYear()}-${pad(now.getMonth()+1)}-01`;
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate()+75);
+  const to = `${end.getFullYear()}-${pad(end.getMonth()+1)}-${pad(end.getDate())}`;
+  const demoList = () => {
+    const inRange = DEMO.filter(m => m.date>=from && m.date<=to);
+    return (inRange.length ? inRange : DEMO.slice(-8)).sort((a,b)=>a.date.localeCompare(b.date));
+  };
+  let list;
+  if (!state.tmdb) list = demoList();
+  else {
+    try {
+      const d = await tmdb('/discover/movie', { 'primary_release_date.gte':from, 'primary_release_date.lte':to, sort_by:'popularity.desc', include_adult:false });
+      list = d.results.slice(0,8).map(normalise);
+    } catch { list = demoList(); }
+  }
+  if (req !== state.spotReq) return;
+  $('#spotlight').innerHTML = spotlightHTML(list);
+}
+
+/* Month grid and search share one loader */
+async function loadGrid(append=false){
+  const req = ++state.gridReq;
+  const q = state.query, month = `${state.year}-${pad(state.month+1)}`;
+  const searching = !!q;
+  $('#spotlightWrap').hidden = searching;
+  $('#filters').hidden = searching;
+  $('#gridTitle').textContent = searching ? `Results for “${q}”` : `${MONTHS_LONG[state.month]} ${state.year} releases`;
+  if (!append) { state.page = 1; state.movies = []; $('#grid').innerHTML = '<p class="col-span-full text-muted py-10 text-center">Threading the projector…</p>'; }
+  $('#more').hidden = true;
+
+  const demoList = () => DEMO.filter(m => searching ? m.title.toLowerCase().includes(q.toLowerCase()) : m.date.startsWith(month))
+                             .sort((a,b)=>a.date.localeCompare(b.date));
+  let list, failed = false;
+  if (!state.tmdb) { list = demoList(); state.totalPages = 1; }
+  else {
+    try {
+      const lastDay = new Date(state.year, state.month+1, 0).getDate();
+      const d = searching
+        ? await tmdb('/search/movie', { query:q, include_adult:false, page:state.page })
+        : await tmdb('/discover/movie', { 'primary_release_date.gte':`${month}-01`, 'primary_release_date.lte':`${month}-${pad(lastDay)}`, sort_by:'popularity.desc', include_adult:false, page:state.page });
+      if (req !== state.gridReq) return;
+      list = d.results.map(normalise);
+      state.totalPages = Math.min(d.total_pages, 500);
+      banner('');
+    } catch (err) {
+      if (req !== state.gridReq) return;
+      failed = true;
+      banner(err.message + ' Showing sample data.');
+      if (append) { state.page--; $('#more').hidden = false; return; }
+      list = demoList(); state.totalPages = 1;
+    }
+  }
+  const seen = new Set(state.movies.map(m=>m.id));
+  state.movies.push(...list.filter(m => !seen.has(m.id)));
+  renderGrid();
+  if (!state.tmdb && !failed) banner(state.shared ? 'Showing sample films. Live movie data is unavailable right now.' : 'Demo mode: a curated 2026 sample (release dates may change, no public scores). Add your free TMDB key in Settings for the full catalogue.');
+}
+function renderGrid(){
+  $('#grid').innerHTML = state.movies.length ? state.movies.map(cardHTML).join('')
+    : emptyHTML('Nothing on the marquee', state.tmdb ? 'Try another title or month.' : 'The sample set is small. Add a TMDB key in Settings to see every release.');
+  $('#more').hidden = state.page >= state.totalPages;
+}
+
+/* =====================================================================
+   7. WATCHLIST, LOG & STATS
+   ===================================================================== */
+function renderWatchlist(){
+  const list = Object.values(log).filter(e=>e.watchlist).sort((a,b)=>b.updated-a.updated);
+  $('#watchGrid').innerHTML = list.length
+    ? list.map(e => cardHTML(movieCache.get(e.movie.id) || { vote:0, ...e.movie })).join('')
+    : emptyHTML('Your queue is empty','Open any film and tap Watchlist.');
+}
+function renderLog(){
+  const all = Object.values(log);
+  const watched = all.filter(e=>e.watched);
+  const rated = watched.filter(e=>e.rating);
+  const avg = rated.length ? (rated.reduce((s,e)=>s+e.rating,0)/rated.length).toFixed(1) : '—';
+  const count = {};
+  watched.forEach(e => e.movie.genres.forEach(g => count[g]=(count[g]||0)+1));
+  const top = Object.entries(count).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]))[0];
+  const stat = (label,value,sub) => `<div class="glass rounded-2xl p-4"><p class="kicker">${label}</p><p class="font-display text-4xl mt-2 leading-none">${esc(value)}</p><p class="text-xs text-muted mt-2">${esc(sub)}</p></div>`;
+  $('#stats').innerHTML =
+    stat('Watched', watched.length, `${watched.filter(e=>e.watchedDate.startsWith(String(now.getFullYear()))).length} this year`) +
+    stat('Average rating', avg, `${rated.length} rated, out of 5`) +
+    stat('Top genre', top ? top[0] : '—', top ? `${top[1]} film${top[1]>1?'s':''}` : 'Log a film to see it') +
+    stat('Liked', all.filter(e=>e.liked).length, `${all.filter(e=>e.watchlist).length} on watchlist`);
+
+  const f = state.logFilter;
+  const list = all.filter(e => f==='all' || e[f]).sort((a,b) => (b.watchedDate||'').localeCompare(a.watchedDate||'') || b.updated-a.updated);
+  $('#logList').innerHTML = list.length ? list.map(e => `
+    <button class="w-full flex gap-4 py-4 text-left" data-movie="${esc(e.movie.id)}">
+      <div class="w-16 h-24 shrink-0 rounded-md overflow-hidden border rule text-[0px]">${posterHTML(e.movie)}</div>
+      <div class="min-w-0 flex-1">
+        <p class="kicker">${e.watchedDate ? niceDate(e.watchedDate) : e.watched ? 'Watched' : 'Not yet watched'}</p>
+        <h3 class="font-display text-2xl leading-tight">${esc(e.movie.title)} <span class="text-muted text-lg">${esc(e.movie.date.slice(0,4))}</span></h3>
+        <p class="text-sm text-gold">${e.rating ? '★ '+e.rating+' / 5' : ''} ${e.liked ? '<span class="text-crimson">♥</span>' : ''}</p>
+        ${e.note ? `<p class="text-sm text-muted italic clamp2">${esc(e.note)}</p>` : ''}
+      </div>
+    </button>`).join('') : '<p class="text-muted py-10 text-center">Nothing logged here yet.</p>';
+}
+/* Refresh whatever is on screen after the log changes */
+function renderCards(){
+  if (state.tab==='releases' && state.movies.length) renderGrid();
+  if (state.tab==='watchlist') renderWatchlist();
+  if (state.tab==='log') renderLog();
+}
+function setTab(tab){
+  state.tab = tab;
+  ['releases','watchlist','log'].forEach(t => $('#view-'+t).hidden = t!==tab);
+  $$('#tabs .btn').forEach(b => b.classList.toggle('on', b.dataset.tab===tab));
+  renderCards();
+  icons();
+  window.scrollTo(0,0);
+}
+
+/* =====================================================================
+   8. DETAIL DRAWER
+   ===================================================================== */
+let lastFocus;
+async function openDrawer(id){
+  if ($('#drawer').classList.contains('closed')) lastFocus = document.activeElement;
+  const req = ++state.drawerReq;
+  state.open = id;
+  $('#drawer').classList.remove('closed'); $('#shade').hidden = false; document.body.style.overflow = 'hidden';
+  $('#drawer').scrollTop = 0;
+  let m = movieCache.get(id) || (log[id] && { overview:'', backdrop:'', vote:0, votes:0, runtime:0, ...log[id].movie, demo:id.startsWith('demo-') });
+  if (!m) return closeDrawer();
+  drawDrawer(m, !!state.tmdb);
+  setTimeout(()=>$('#closeDrawer').focus(), 60);
+  if (!state.tmdb) return;
+  try {
+    let tid = id;
+    if (id.startsWith('demo-')) {      // find the real film behind a sample entry
+      const s = await tmdb('/search/movie', { query:m.title, primary_release_year:m.date.slice(0,4) });
+      const hit = s.results.find(r => r.title.toLowerCase()===m.title.toLowerCase()) || s.results[0];
+      if (!hit) throw new Error('This sample film was not found on TMDB.');
+      tid = String(hit.id);
+    }
+    const d = await tmdb('/movie/'+tid, { append_to_response:'credits,external_ids' });
+    if (req !== state.drawerReq) return;
+    const full = normalise(d);
+    full.imdbId = d.external_ids?.imdb_id || d.imdb_id || '';
+    full.director = (d.credits?.crew || []).filter(c=>c.job==='Director').map(c=>c.name).join(', ');
+    full.cast = (d.credits?.cast || []).slice(0,8).map(c=>({ name:c.name, role:c.character, photo:safePath(c.profile_path) }));
+    state.open = full.id;
+    drawDrawer(full, false);
+    loadOutsideRatings(full, req);
+  } catch (err) {
+    if (req === state.drawerReq) drawDrawer(m, false, err.message);
+  }
+}
+function closeDrawer(){
+  state.drawerReq++; state.open = null;
+  $('#drawer').classList.add('closed'); $('#shade').hidden = true; document.body.style.overflow = '';
+  if (lastFocus?.isConnected) lastFocus.focus();
+}
+const scoreBox = (id,label,value,sub='') =>
+  `<div class="glass rounded-xl p-3" id="${id}"><p class="kicker">${label}</p><p class="val font-display text-3xl leading-tight">${esc(value)}</p><p class="sub text-[11px] text-muted">${esc(sub)}</p></div>`;
+
+function drawDrawer(m, loading, error=''){
+  const meta = [niceDate(m.date), m.runtime ? `${Math.floor(m.runtime/60)}h ${m.runtime%60}m` : ''].filter(Boolean).join(' · ');
+  $('#drawerBody').innerHTML = `
+    <div class="h-56 sm:h-64 relative" style="clear:both;margin-top:-2.6rem;background:linear-gradient(130deg,#3a2418,#171513)">
+      ${m.backdrop?`<img src="${IMG}w780${m.backdrop}" alt="" class="w-full h-full object-cover">`:''}
+      <div class="absolute inset-0" style="background:linear-gradient(to top,#171513,transparent 70%)"></div>
+    </div>
+    <div class="px-5 sm:px-7 pb-10 -mt-16 relative">
+      <div class="flex gap-4 items-end">
+        <div class="w-28 h-40 shrink-0 rounded-lg overflow-hidden border rule shadow-2xl ${m.poster?'':'text-[0px]'}">${posterHTML(m)}</div>
+        <div class="min-w-0">
+          <h2 class="font-display text-4xl leading-none">${esc(m.title)}</h2>
+          <p class="text-sm text-muted mt-2">${meta}</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-1.5 mt-4">${(m.genres||[]).map(g=>`<span class="glass rounded-full px-3 py-1 text-xs">${esc(g)}</span>`).join('')}</div>
+      ${loading?'<p class="text-sm text-gold mt-4">Loading full details…</p>':''}
+      ${error?`<p class="text-sm mt-4" style="color:#ff9b92">${esc(error)}</p>`:''}
+
+      <p class="kicker mt-6 mb-2">Ratings</p>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        ${scoreBox('r-tmdb','TMDB', m.vote ? m.vote.toFixed(1) : '—', m.demo ? 'needs TMDB key' : `${(m.votes||0).toLocaleString()} votes`)}
+        ${scoreBox('r-imdb','IMDb','—')}
+        ${scoreBox('r-rt','Tomatoes','—')}
+        ${scoreBox('r-meta','Metacritic','—')}
+      </div>
+      <p id="omdbNote" class="text-xs text-muted mt-2">${state.omdb && state.tmdb ? '' : 'Add TMDB and OMDb keys in Settings for IMDb, Rotten Tomatoes and Metacritic.'}</p>
+
+      <p class="kicker mt-6 mb-2">Synopsis</p>
+      <p class="leading-relaxed text-[15px]">${esc(m.overview || 'No synopsis available.')}</p>
+      <p class="mt-4 text-sm"><span class="text-muted">Directed by</span> <span class="font-display text-xl">${esc(m.director || '—')}</span></p>
+      ${m.cast?.length?`<p class="kicker mt-6 mb-2">Top cast</p><div class="grid grid-cols-2 gap-2">${m.cast.map(c=>`
+        <div class="glass rounded-lg p-2 flex gap-2 items-center min-w-0">
+          ${c.photo?`<img src="${IMG}w92${c.photo}" alt="" class="w-9 h-9 rounded-full object-cover">`:`<span class="w-9 h-9 rounded-full grid place-items-center font-display text-gold border rule">${esc(c.name[0])}</span>`}
+          <div class="min-w-0"><p class="text-sm truncate">${esc(c.name)}</p><p class="text-xs text-muted truncate">${esc(c.role)}</p></div>
+        </div>`).join('')}</div>`:''}
+
+      <div id="logPanel" class="glass rounded-2xl p-4 mt-8"></div>
+    </div>`;
+  drawLogPanel(m.id);
+}
+
+function drawLogPanel(id){
+  const e = log[id] || {};
+  const rating = e.rating || 0;
+  const toggle = (act,on,icon,label) => `<button class="btn ${on?'on':''}" data-act="${act}" aria-pressed="${!!on}"><i data-lucide="${icon}"></i>${label}</button>`;
+  $('#logPanel').innerHTML = `
+    <p class="kicker mb-3">Your film log</p>
+    <div class="flex flex-wrap gap-2">
+      ${toggle('watched',e.watched,'eye',e.watched?'Watched':'Mark watched')}
+      ${toggle('watchlist',e.watchlist,'bookmark','Watchlist')}
+      ${toggle('liked',e.liked,'heart',e.liked?'Liked':'Like')}
+    </div>
+    <div class="mt-4 flex items-center flex-wrap gap-x-3">
+      <div role="group" aria-label="Your rating">${[1,2,3,4,5].map(n => `<span class="star">★<span class="fill" style="width:${rating>=n?100:rating>=n-.5?50:0}%">★</span>
+        <button style="left:0" data-rate="${n-.5}" aria-label="${n-.5} stars"></button><button style="right:0" data-rate="${n}" aria-label="${n} stars"></button></span>`).join('')}</div>
+      <span class="text-sm text-muted">${rating?rating+' / 5':'Not rated'}</span>
+      ${rating?'<button class="text-xs underline text-muted" data-rate="0">Clear</button>':''}
+    </div>
+    <label class="block text-xs text-muted mt-3">Date watched
+      <input type="date" id="watchedDate" class="field mt-1" max="${today()}" value="${esc(e.watchedDate||'')}"></label>
+    <label class="block text-xs text-muted mt-3">Review / note
+      <textarea id="note" rows="4" maxlength="5000" class="field mt-1" placeholder="What stayed with you?">${esc(e.note||'')}</textarea></label>
+    <p class="text-xs text-muted mt-1">Saves automatically.</p>`;
+  icons();
+}
+
+async function loadOutsideRatings(m, req){
+  if (!state.omdb) return;
+  const note = $('#omdbNote');
+  if (!m.imdbId) { note.textContent = 'No IMDb ID is listed for this film.'; return; }
+  note.textContent = 'Fetching critic scores…';
+  try {
+    const d = await omdb(m.imdbId);
+    if (req !== state.drawerReq) return;
+    const src = name => d.Ratings?.find(r=>r.Source===name)?.Value;
+    const set = (box,val,sub) => { const el=$('#'+box); el.querySelector('.val').textContent = val && val!=='N/A' ? val : '—'; el.querySelector('.sub').textContent = sub; };
+    set('r-imdb', d.imdbRating, d.imdbVotes && d.imdbVotes!=='N/A' ? d.imdbVotes+' votes' : 'out of 10');
+    set('r-rt', src('Rotten Tomatoes'), 'Tomatometer');
+    set('r-meta', d.Metascore, 'out of 100');
+    note.textContent = 'A dash means OMDb has no score yet.';
+  } catch (err) {
+    if (req === state.drawerReq) note.textContent = err.message;
+  }
+}
+
+/* =====================================================================
+   9. SETTINGS
+   ===================================================================== */
+function openSettings(){
+  $('#tmdbKey').value = state.tmdb; $('#omdbKey').value = state.omdb;
+  $('#testResult').textContent = '';
+  $('#settings').showModal();
+}
+async function testConnection(){
+  const t = $('#tmdbKey').value.trim(), o = $('#omdbKey').value.trim(), out = $('#testResult');
+  if (!t && !o) { out.textContent = 'Paste a key first.'; return; }
+  out.textContent = 'Testing…';
+  const check = async (name, fn) => {
+    try { await fn(); return `<p style="color:#9bd89b">✓ ${name} connected.</p>`; }
+    catch (err) { return `<p style="color:#ff9b92">✗ ${esc(err.message)}</p>`; }
+  };
+  const results = await Promise.all([
+    t ? check('TMDB', () => tmdb('/configuration', {}, t)) : '',
+    o ? check('OMDb', () => omdb('tt0111161', o)) : ''
+  ]);
+  out.innerHTML = results.join('');
+}
+function applyKeys(t,o){
+  state.tmdb = t; state.omdb = o;
+  const okT = store.set(KEYS.tmdb,t), okO = store.set(KEYS.omdb,o);
+  $('#settings').close(); closeDrawer(); banner('');
+  loadSpotlight(); loadGrid();
+  toast(okT && okO ? 'Settings saved' : 'Storage blocked: keys last for this visit only');
+}
+
+/* =====================================================================
+   10. BACKUP
+   ===================================================================== */
+function exportLog(){
+  const blob = new Blob([JSON.stringify({ app:'marquee', version:1, exported:new Date().toISOString(), log }, null, 2)], { type:'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `marquee-backup-${today()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+}
+async function importLog(file){
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'marquee') throw new Error();
+    const incoming = cleanLog(data.log);
+    let n = 0;
+    for (const [id,e] of Object.entries(incoming))          // merge; newest edit wins
+      if (!log[id] || e.updated > log[id].updated) { log[id] = e; n++; }
+    saveLog(); renderCards();
+    toast(`Imported ${n} new or updated film${n===1?'':'s'}`);
+  } catch { toast('That file is not a Marquee backup.'); }
+}
+
+/* =====================================================================
+   11. EVENTS & START-UP
+   ===================================================================== */
+document.addEventListener('click', ev => {
+  const card = ev.target.closest('[data-movie]');
+  if (card) return openDrawer(card.dataset.movie);
+
+  const act = ev.target.closest('[data-act]');
+  if (act) {
+    const key = act.dataset.act, e = log[state.open] || {}, on = !e[key];
+    const changes = { [key]:on };
+    if (key==='watched') Object.assign(changes, on ? { watchlist:false, watchedDate:e.watchedDate||today() } : { watchedDate:'' });
+    updateEntry(state.open, changes);
+    drawLogPanel(state.open);
+    return $(`[data-act="${key}"]`)?.focus();
+  }
+  const rate = ev.target.closest('[data-rate]');
+  if (rate) {
+    const value = Number(rate.dataset.rate), e = log[state.open] || {};
+    updateEntry(state.open, value ? { rating:value, watched:true, watchlist:false, watchedDate:e.watchedDate||today() } : { rating:0 });
+    drawLogPanel(state.open);
+  }
+});
+document.addEventListener('input', ev => {
+  if (ev.target.id==='note') updateEntry(state.open, { note:ev.target.value });
+});
+document.addEventListener('change', ev => {
+  if (ev.target.id==='watchedDate') {
+    const d = ev.target.value;
+    updateEntry(state.open, d ? { watchedDate:d, watched:true, watchlist:false } : { watchedDate:'' });
+    drawLogPanel(state.open);
+  }
+});
+document.addEventListener('keydown', ev => { if (ev.key==='Escape' && state.open && !$('#settings').open) closeDrawer(); });
+
+let searchTimer;
+$('#search').addEventListener('input', ev => {
+  clearTimeout(searchTimer);
+  const q = ev.target.value.trim();
+  searchTimer = setTimeout(() => {          // 350 ms debounce
+    if (q === state.query) return;
+    state.query = q;
+    if (state.tab!=='releases') setTab('releases');
+    loadGrid();
+  }, 350);
+});
+$('#tabs').addEventListener('click', e => { const b=e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+$('#home').onclick = () => {
+  clearTimeout(searchTimer); $('#search').value = ''; state.query = '';
+  state.month = now.getMonth(); state.year = now.getFullYear(); $('#year').value = state.year;
+  renderMonths(); setTab('releases'); loadGrid();
+};
+function renderMonths(){
+  $('#months').innerHTML = MONTHS.map((m,i)=>`<button class="btn shrink-0 ${i===state.month?'on':''}" data-month="${i}" aria-pressed="${i===state.month}">${m}</button>`).join('');
+}
+$('#months').addEventListener('click', e => {
+  const b = e.target.closest('[data-month]'); if (!b) return;
+  state.month = Number(b.dataset.month); renderMonths(); loadGrid();
+});
+$('#year').addEventListener('change', e => { state.year = Number(e.target.value); loadGrid(); });
+$('#more').onclick = () => { state.page++; loadGrid(true); };
+$$('[data-scroll]').forEach(b => b.onclick = () => $('#spotlight').scrollBy({ left: Number(b.dataset.scroll) * $('#spotlight').clientWidth * .8 }));
+$('#closeDrawer').onclick = $('#shade').onclick = closeDrawer;
+$('#openSettings').onclick = openSettings;
+$('#test').onclick = testConnection;
+$('#saveKeys').onclick = () => applyKeys($('#tmdbKey').value.trim(), $('#omdbKey').value.trim());
+$('#clearKeys').onclick = () => applyKeys('','');
+$('#showKeys').onchange = e => ['#tmdbKey','#omdbKey'].forEach(s => $(s).type = e.target.checked?'text':'password');
+$('#tmdbKey').onkeydown = $('#omdbKey').onkeydown = e => { if (e.key==='Enter') { e.preventDefault(); $('#saveKeys').click(); } };
+$('#logFilters').addEventListener('click', e => {
+  const b = e.target.closest('[data-filter]'); if (!b) return;
+  state.logFilter = b.dataset.filter;
+  $$('#logFilters .btn').forEach(x => x.classList.toggle('on', x===b));
+  renderLog();
+});
+$('#export').onclick = exportLog;
+$('#import').onclick = () => $('#importFile').click();
+$('#importFile').onchange = e => { if (e.target.files[0]) importLog(e.target.files[0]); e.target.value=''; };
+
+// Start
+log = loadLog();   // runs after all helpers are defined
+const firstYear = 1900, lastYear = now.getFullYear()+3;
+$('#year').innerHTML = Array.from({length:lastYear-firstYear+1}, (_,i)=>`<option>${lastYear-i}</option>`).join('');
+$('#year').value = state.year;
+renderMonths();
+setTab('releases');
+(async () => {
+  if (location.protocol.startsWith('http')) await connectShared();
+  loadSpotlight();
+  loadGrid();
+})();
+</script>
+</body>
+</html>
