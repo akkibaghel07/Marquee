@@ -21,14 +21,7 @@ Movie discovery and film logging in a single HTML file, with an editorial cinema
 
 ## Deploy to Vercel
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fakkibaghel07%2Fmarquee&env=TMDB_API_KEY&envDescription=TMDB%20v3%20API%20key)
-
-Or import the repository at [vercel.com/new](https://vercel.com/new) with the "Other" framework preset. Then add these environment variables and redeploy:
-
-| Variable | Required | Where to get it |
-|---|---|---|
-| `TMDB_API_KEY` | Yes | [TMDB API settings](https://www.themoviedb.org/settings/api), "API Key (v3 auth)" |
-| `OMDB_API_KEY` | No | [OMDb](https://www.omdbapi.com/apikey.aspx), free tier 1,000 requests a day |
+https://marquee-tan.vercel.app/
 
 Visitors need no keys. The browser calls `/api/proxy`, which adds the keys on the server.
 
